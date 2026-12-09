@@ -1,0 +1,30 @@
+# Datasets, model weights, and generated experiment output
+/data/
+/ckpt/
+/checkpoints/
+/graph_exp/
+/evaluations/
+/logs/
+/wandb/
+/tmp/
+*.pt
+*.pth
+*.ckpt
+*.log
+events.out.tfevents*
+
+# Python and editor caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.cache/
+.venv/
+.idea/
+.vscode/
+.DS_Store
+
+# Distribution archives
+*.zip
+*.tar
+*.tar.gz

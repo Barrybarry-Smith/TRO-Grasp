@@ -101,7 +101,7 @@ pyliblzfse==0.4.1
 PyOpenGL==3.1.0
 pyparsing==3.2.3
 pyrender==0.1.45
--e git+ssh://git@github.com/chungmin99/pyroki.git@70b30a56b1e1ea83fb4c2cac8fe2c63a0624b9ce#egg=pyroki
+-e git+https://github.com/chungmin99/pyroki.git@70b30a56b1e1ea83fb4c2cac8fe2c63a0624b9ce#egg=pyroki
 pytest==8.4.1
 python-dateutil==2.9.0.post0
 pytorch-kinematics==0.7.5

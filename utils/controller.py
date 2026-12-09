@@ -53,8 +53,31 @@ def get_link_dir(robot_name, joint_name):
     return link_dir
 
 
-def controller(robot_name, q_para):
+def get_controller_fractions(robot_name):
+    """Return (outer, inner) fractions toward the geometry-selected joint limits."""
+    if robot_name == 'leaphand':
+        # Best confirmed of 45 screened pairs on 1,000 epoch-500 LEAP grasps:
+        # 902/1000 vs 751/1000 for (0.25, 0.15). Start directly at predict_q.
+        # Training, evaluation, and controller settings: docs/LEAPHAND.md.
+        return 0.0, 0.15
+    else:
+        return 0.25, 0.15
+
+
+def controller(robot_name, q_para, *, outer_fraction=None, inner_fraction=None):
     q_batch = torch.atleast_2d(q_para)
+    default_outer, default_inner = get_controller_fractions(robot_name)
+    if outer_fraction is not None or inner_fraction is not None:
+        assert robot_name == 'leaphand', 'Fraction overrides are only supported for LEAP.'
+
+    def amounts(value, default):
+        value = torch.as_tensor(default if value is None else value, dtype=torch.float64).reshape(-1)
+        assert value.numel() in (1, len(q_batch))
+        assert torch.isfinite(value).all() and ((value >= 0) & (value <= 1)).all()
+        return value.expand(len(q_batch)).tolist()
+
+    outer_amounts = amounts(outer_fraction, default_outer)
+    inner_amounts = amounts(inner_fraction, default_inner)
 
     hand = create_hand_model(robot_name, device=q_batch.device)
     joint_orders = hand.get_joint_orders()
@@ -66,6 +89,7 @@ def controller(robot_name, q_para):
     outer_q_batch = []
     inner_q_batch = []
     for batch_idx in range(q_batch.shape[0]):
+        outer_amount, inner_amount = outer_amounts[batch_idx], inner_amounts[batch_idx]
         joint_dots = {}
         for frame_name in pk_chain.get_frame_names():
             frame = pk_chain.find_frame(frame_name)
@@ -88,11 +112,11 @@ def controller(robot_name, q_para):
         for joint_name, dot in joint_dots.items():
             idx = joint_orders.index(joint_name)
             if robot_name == 'robotiq_3finger':  # open -> upper, close -> lower
-                outer_q[idx] += 0.25 * ((outer_q[idx] - lower_q[idx]) if dot <= 0 else (outer_q[idx] - upper_q[idx]))
-                inner_q[idx] += 0.15 * ((inner_q[idx] - upper_q[idx]) if dot <= 0 else (inner_q[idx] - lower_q[idx]))
+                outer_q[idx] += outer_amount * ((outer_q[idx] - lower_q[idx]) if dot <= 0 else (outer_q[idx] - upper_q[idx]))
+                inner_q[idx] += inner_amount * ((inner_q[idx] - upper_q[idx]) if dot <= 0 else (inner_q[idx] - lower_q[idx]))
             else:  # open -> lower, close -> upper
-                outer_q[idx] += 0.25 * ((lower_q[idx] - outer_q[idx]) if dot >= 0 else (upper_q[idx] - outer_q[idx]))
-                inner_q[idx] += 0.15 * ((upper_q[idx] - inner_q[idx]) if dot >= 0 else (lower_q[idx] - inner_q[idx]))
+                outer_q[idx] += outer_amount * ((lower_q[idx] - outer_q[idx]) if dot >= 0 else (upper_q[idx] - outer_q[idx]))
+                inner_q[idx] += inner_amount * ((upper_q[idx] - inner_q[idx]) if dot >= 0 else (lower_q[idx] - inner_q[idx]))
         outer_q_batch.append(outer_q)
         inner_q_batch.append(inner_q)
 

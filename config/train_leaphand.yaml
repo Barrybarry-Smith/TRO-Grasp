@@ -1,0 +1,92 @@
+dataset:
+  robot_names:
+  - leaphand
+  debug_object_names: null
+  batch_size: 128
+  num_workers: 4
+  object_pc_type: random
+  dataset_path: data/CMapDataset_filtered/leaphand_dataset_filtered.pt
+  split_path: data/CMapDataset_filtered/split_train_validate_objects.json
+model:
+  vqvae_cfg:
+    n_embeddings: 1024
+    embedding_dim: 16
+    num_point: 25
+    num_dim: 64
+    local_decode_pts: 40
+    beta: 0.25
+  vqvae_pretrain: ckpt/vqvae.ckpt
+  object_patch: 25
+  max_link_node: 17
+  robot_links:
+    leaphand: 17
+  bps_config:
+    bps_type: random_uniform
+    n_bps_points: 124
+    radius: 1.0
+    n_dims: 3
+  N_t_training: 10
+  diffusion_config:
+    scheduling: linear
+    M: 1000
+    beta_min: 0.0001
+    beta_max: 0.02
+    ddim_steps: 100
+    ddim_eta: 1.0
+    lambda: 0.2
+  denoiser_config:
+    t_embed_dim: 200
+    V_object_dims:
+    - 3
+    - 1
+    - 64
+    V_robot_dims:
+    - 3
+    - 3
+    - 128
+    E_or_dims:
+    - 3
+    - 3
+    E_rr_dims:
+    - 3
+    - 3
+    v_conv_dim: 384
+    e_conv_dim: 384
+    num_layers: 6
+    c_atten_head: 32
+    v_out_hidden_dims:
+    - 256
+    - 128
+    e_out_hidden_dims:
+    - 256
+    - 128
+    se3_out_dim:
+    - 3
+    - 3
+  inference_config: false
+  embodiment:
+  - leaphand
+  mode: train
+  loss_config:
+    trans_weight: 1.0
+    rot_weight: 1.0
+  amp_bf16: true
+train:
+  lr: 0.0002
+  epochs: 300
+  save_interval: 10
+  save_dir: graph_exp/leaphand_scratch
+  project_name: leaphand_scratch
+  resume_from: false
+  seed: 42
+  log_interval: 10
+  scheduler_type: warmup_hold_cosine
+  validation_interval_steps: 200
+  validation_seed: 1729
+  schedule:
+    origin_step: 0
+    start_lr: 1.0e-05
+    warmup_steps: 200
+    hold_steps: 2000
+    total_steps: 11400
+    min_lr: 2.0e-05

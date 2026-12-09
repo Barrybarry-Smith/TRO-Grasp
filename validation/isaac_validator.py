@@ -174,7 +174,7 @@ class IsaacValidator:
             self.urdf2isaac_order[isaac_idx] = urdf_idx
             self.isaac2urdf_order[urdf_idx] = isaac_idx
 
-    def set_actor_pose_dof(self, q):
+    def set_actor_pose_dof(self, q, *, outer_fraction=None, inner_fraction=None):
         self.gym.prepare_sim(self.sim)
 
         # set all actors to origin
@@ -183,7 +183,8 @@ class IsaacValidator:
         root_state[:] = torch.tensor([0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0], dtype=torch.float32)
         self.gym.set_actor_root_state_tensor(self.sim, _root_state)
 
-        outer_q, inner_q = controller(self.robot_name, q)
+        outer_q, inner_q = controller(self.robot_name, q,
+                                      outer_fraction=outer_fraction, inner_fraction=inner_fraction)
 
         for env_idx in range(len(self.envs)):
             env = self.envs[env_idx]
@@ -249,6 +250,11 @@ class IsaacValidator:
         end_pos = gymtorch.wrap_tensor(self._rigid_body_states)[::self.rigid_body_num, :3].clone()
 
         distance = (end_pos - start_pos).norm(dim=-1)
+        self.last_diagnostics = {
+            'start_object_position': start_pos.cpu(),
+            'end_object_position': end_pos.cpu(),
+            'object_displacement_m': distance.cpu(),
+        }
     
         if self.is_filter:
             success = (distance <= 0.02) & (end_pos.norm(dim=-1) <= 0.05)

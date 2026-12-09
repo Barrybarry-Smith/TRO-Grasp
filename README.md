@@ -55,7 +55,9 @@ cd isaacgym/python
 pip install -e .
 ```
 
-Then, update the environment name and variables in `validate_isaac()` in `validation/validate_utils.py`.
+The legacy validation wrapper reads `ISAAC_CONDA_ENV` (default `isaac`) and the
+optional `ISAAC_LIBRARY_PATH`. It inherits `CUDA_VISIBLE_DEVICES` from the caller.
+The LEAP-specific evaluator runs directly inside the active Isaac Gym environment.
 
 ## Data and Checkpoint
 
@@ -66,6 +68,8 @@ Please refer to [$\mathcal{D(R,O)}$ Grasp](https://github.com/zhenyuwei2003/DRO-
 ### 2. Model Checkpoints
 
 Model checkpoints are available [here](https://drive.google.com/file/d/1idJy2EVPx9U2UpI96XftijfylJomAiGO/view?usp=drive_link). We offer versions trained on Allegro, Barrett, and ShadowHand individually, as well as multi-hand models for full and partial object observations.
+
+A LEAP Hand checkpoint (`leaphand_epoch500.pth`) is available [here](https://drive.google.com/file/d/1aj4yr-9cL17w93BdbyYf27lRSbqHrlWP/view?usp=sharing). Place it in `./ckpt`; see [LEAP Hand](#leap-hand) for usage.
 
 ### 3. Repository Structure
 
@@ -78,6 +82,7 @@ TRO-Grasp
 │   ├── shadowhand.pth
 │   ├── multi_hand.pth
 │   ├── partial.pth
+│   ├── leaphand_epoch500.pth   # LEAP Hand checkpoint
 │   ├── vqvae.ckpt              # pretrained VQ-VAE weight
 ├── config                      # configuration files
 ├── data                        # downloaded datasets
@@ -138,6 +143,27 @@ Then, run the following script for validation:
 ```
 
 After evaluation, you will get a `res.txt` to record all evaluation metrics, and a `vis.pt` for visualization. We provide an example to visualize the grasp synthesis results in `./vis.py`.
+
+## LEAP Hand
+
+We provide a dedicated pipeline for [LEAP Hand](https://leaphand.com/), including single-GPU training, inference, Isaac Gym evaluation, and Viser visualization. With the released [checkpoint](https://drive.google.com/file/d/1aj4yr-9cL17w93BdbyYf27lRSbqHrlWP/view?usp=sharing) (`ckpt/leaphand_epoch500.pth`), it reaches a 90.2% success rate (902/1,000) on the ten validation objects.
+
+```bash
+  # Train: stage 1 (epochs 0-300), then stage 2 (epochs 300-500)
+  ./run_leaphand.sh
+  ./run_leaphand.sh --config config/train_leaphand_to500.yaml
+
+  # Inference (in the `tro` environment): 100 grasps per object
+  JAX_PLATFORM_NAME=cpu python infer_leaphand.py --checkpoint ckpt/leaphand_epoch500.pth --out evaluations/leaphand/generated
+
+  # Evaluation (in the `isaac` environment)
+  python evaluate_leaphand.py --run evaluations/leaphand
+
+  # Visualization
+  python vis_leaphand.py --run evaluations/leaphand
+```
+
+Please refer to [docs/LEAPHAND.md](docs/LEAPHAND.md) for full details on environments, training schedule, evaluation protocol, and controller settings.
 
 ## Citation
 If you find our codes or models useful in your work, please cite:

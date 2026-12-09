@@ -32,9 +32,11 @@ class RobotGraph(nn.Module):
         embodiment,
         loss_config,
         mode="train",
+        amp_bf16=False,
     ):
 
         super(RobotGraph, self).__init__()
+        self.amp_bf16 = amp_bf16
         # vqvae encoder
         self.vqvae = VQVAE(vqvae_cfg)
         if vqvae_pretrain is not None:
@@ -214,70 +216,23 @@ class RobotGraph(nn.Module):
             [B, self.max_link_node], device=device, dtype=torch.bool
         )
         
-        for b in range(B):
-            robot_name = batch["robot_name"][b]
+        # Group grasps by embodiment so each fixed link encoding is computed once.
+        # The original code also built clean RR/OR edges here, but they were never
+        # consumed: denoising below reconstructs edges from the noisy poses.
+        for robot_name in dict.fromkeys(batch["robot_name"]):
+            indices = [i for i, name in enumerate(batch["robot_name"]) if name == robot_name]
             num_link = self.robot_links[robot_name]
-            target_pose_vec = target_vec[b]
-            target_trans = target_pose_vec[:, :3]
-            target_rot = target_pose_vec[:, 3:]
+            if torch.is_tensor(target_vec):
+                poses = target_vec[indices, :num_link]
+            else:
+                poses = torch.stack([target_vec[i] for i in indices])
+            trans = (poses[..., :3] - centroids[indices]) / scale[indices]
+            link_target_poses[indices, :num_link] = torch.cat([trans, poses[..., 3:]], dim=-1)
+            embed = self.link_token_encoder(self.link_embeddings[robot_name])
+            link_robot_embeds[indices, :num_link] = embed.unsqueeze(0)
+            link_node_masks[indices, :num_link] = True
 
-            object_center, object_scale = centroids[b], scale[b]
-            target_trans = (target_trans - object_center) / object_scale
-            target_pose_vec = torch.cat([target_trans, target_rot], dim=-1)
-            link_target_poses[b, :num_link, :] = target_pose_vec
-
-            robot_name = batch["robot_name"][b]
-            link_bps = self.link_embeddings[robot_name]
-            link_embed = self.link_token_encoder(link_bps)
-            link_robot_embeds[b, :num_link, :] = link_embed
-            link_node_masks[b, :num_link] = True
-
-        robot_nodes = torch.cat([
-            link_target_poses, 
-            link_robot_embeds
-        ], dim=-1)  # [B, L, 6+64]
-
-        # Robot-Robot Edge, Fixed Pose
-        link_rel_poses = torch.zeros(
-            [B, self.max_link_node, self.max_link_node, 6],
-            device=device, dtype=dtype
-        )
-        link_rel_masks = torch.zeros(
-            [B, self.max_link_node, self.max_link_node],
-            device=device, dtype=torch.bool
-        )
-        norm_robot_vec = robot_nodes[:, :, :6]
-        for b in range(B):
-            robot_name = batch["robot_name"][b]
-            num_link = self.robot_links[robot_name]
-            T = vector_to_matrix(norm_robot_vec[b])[:num_link]
-            rel_pose = compute_relative_se3(T, T)
-            link_rel_poses[b, :num_link, :num_link, :] = matrix_to_vector(rel_pose)
-            link_rel_masks[b, :num_link, :num_link] = True
-            link_rel_masks[b, torch.arange(num_link), torch.arange(num_link)] = False
-
-        # Robot-Object Edge
-        link_object_rel_poses = torch.zeros(
-            [B, self.max_link_node, self.object_patch, 6],
-            device=device, dtype=dtype
-        )
-        link_object_masks = torch.zeros(
-            [B, self.max_link_node, self.object_patch],
-            device=device, dtype=torch.bool
-        )
-        # Only consider object translation
-        object_positions = object_nodes[:, :, :3]
-        object_se3 = torch.eye(4, device=device, dtype=dtype).expand(B, self.object_patch, -1, -1).clone()
-        object_se3[:, :, :3, 3] = object_positions   # [B, P, 4, 4]
-        for b in range(B):
-            robot_name = batch["robot_name"][b]
-            num_link = self.robot_links[robot_name]
-            T_r = vector_to_matrix(norm_robot_vec[b])[:num_link]   # [L, 4, 4]
-            T_o = object_se3[b]                                    # [P, 4, 4]
-            T_rel = compute_relative_se3(T_r, T_o)
-            T_rel = matrix_to_vector(T_rel)
-            link_object_rel_poses[b, :num_link, :self.object_patch] = T_rel
-            link_object_masks[b, :num_link, :self.object_patch] = True
+        robot_nodes = torch.cat([link_target_poses, link_robot_embeds], dim=-1)
 
         ## Forward Diffusion
         t = np.random.randint(0, self.M, (B * self.N_t_training))
@@ -308,13 +263,12 @@ class RobotGraph(nn.Module):
         noisy_E_OR = matrix_to_vector(noisy_E_OR)
 
         ## Backward Denoising  
-        pred_link_noise = self.denoiser(
-            V_O,
-            noisy_V_R,
-            noisy_E_OR,
-            noisy_E_RR,
-            t
-        )
+        # Keep geometry and frozen object encoding in FP32; accelerate the denoiser only.
+        with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=self.amp_bf16):
+            pred_link_noise = self.denoiser(
+                V_O, noisy_V_R, noisy_E_OR, noisy_E_RR, t
+            )
+        pred_link_noise = pred_link_noise.float()
 
         # noise loss
         M_V_R = self._expand_and_reshape_(link_node_masks, "M_V_R").float()
